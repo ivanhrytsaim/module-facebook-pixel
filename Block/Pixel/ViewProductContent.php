@@ -45,6 +45,13 @@ class ViewProductContent extends AbstractPixel
     private $storeManager;
 
     /**
+     * Preselected products (null if the product does not exist), keyed by product ID and store ID
+     *
+     * @var array
+     */
+    private $preselectedProducts = [];
+
+    /**
      * ViewProductContent constructor.
      *
      * @param Context $context
@@ -103,40 +110,31 @@ class ViewProductContent extends AbstractPixel
     private function getCurrentProduct(): Product
     {
         $product = $this->registry->registry('current_product');
-        return $this->getPreselectedProduct($product) ?: $product;
-    }
-
-    /**
-     * Get child product preselected via "mfpreselect" if it is a valid child of the current configurable product
-     *
-     * @param Product|null $product
-     * @return Product|null
-     */
-    private function getPreselectedProduct($product): ?Product
-    {
-        $productId = (int)$this->_request->getParam('mfpreselect');
-        if (!$productId || !$product instanceof Product || 'configurable' !== $product->getTypeId()) {
-            return null;
+        $productId = (int) $this->_request->getParam('mfpreselect');
+        if ($productId && $product instanceof Product && 'configurable' === $product->getTypeId()) {
+            $store = $this->storeManager->getStore();
+            $storeId = (int) $store->getId();
+            $key = $productId . '_' . $storeId;
+            if (!array_key_exists($key, $this->preselectedProducts)) {
+                $this->preselectedProducts[$key] = null;
+                $childIds = $product->getTypeInstance()->getUsedProductIds($product);
+                if (in_array($productId, $childIds)) {
+                    try {
+                        $child = $this->productRepository->getById($productId, false, $storeId);
+                        if ((int) $child->getStatus() === Status::STATUS_ENABLED
+                            && in_array($store->getWebsiteId(), $child->getWebsiteIds())
+                        ) {
+                            $this->preselectedProducts[$key] = $child;
+                        }
+                    } catch (NoSuchEntityException $e) {
+                        $this->preselectedProducts[$key] = null;
+                    }
+                }
+            }
+            if ($this->preselectedProducts[$key]) {
+                $product = $this->preselectedProducts[$key];
+            }
         }
-
-        $childIds = $product->getTypeInstance()->getUsedProductIds($product);
-        if (!in_array($productId, $childIds)) {
-            return null;
-        }
-
-        $store = $this->storeManager->getStore();
-        try {
-            $child = $this->productRepository->getById($productId, false, $store->getId());
-        } catch (NoSuchEntityException $e) {
-            return null;
-        }
-
-        if ((int)$child->getStatus() !== Status::STATUS_ENABLED
-            || !in_array($store->getWebsiteId(), $child->getWebsiteIds())
-        ) {
-            return null;
-        }
-
-        return $child;
+        return $product;
     }
 }
